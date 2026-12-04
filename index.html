@@ -355,7 +355,6 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      cursor: pointer;
       user-select: none;
     }
 
@@ -364,12 +363,15 @@
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      cursor: pointer;
+      flex: 1;
+      min-width: 0;
     }
 
     .day-header-right {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
     }
 
     .day-title {
@@ -445,6 +447,8 @@
     .plan-main {
       display: flex;
       align-items: center;
+      justify-content: space-between;
+      gap: 8px;
       min-width: 0;
       width: 100%;
     }
@@ -460,7 +464,7 @@
       color: var(--text);
       text-align: left;
       justify-content: flex-start;
-      width: 100%;
+      flex: 1;
       min-width: 0;
       box-shadow: none;
     }
@@ -500,6 +504,47 @@
       border: 1px solid rgba(37, 99, 235, 0.16);
       padding: 4px 7px;
       border-radius: 999px;
+    }
+
+    .day-modal-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .day-modal-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 13px;
+      border-radius: var(--radius-md);
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+    }
+
+    .day-modal-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .day-modal-title {
+      font-weight: 700;
+      font-size: 0.96rem;
+      overflow-wrap: anywhere;
+    }
+
+    .day-modal-sub {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .day-modal-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
     }
 
     .recipes-top-bar {
@@ -1260,11 +1305,25 @@
     <button class="nav-btn" data-view="add" type="button">+Neu</button>
   </nav>
 
+  <!-- MODAL: TAGESÜBERSICHT & SPRUNG ZU REZEPTEN -->
+  <div class="modal-backdrop modal-top" id="dayOverviewModalBackdrop" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dayOverviewModalTitle">
+      <div class="modal-header">
+        <h3 class="modal-title" id="dayOverviewModalTitle">Tag</h3>
+        <button class="icon-btn" id="closeDayOverviewBtn" type="button" aria-label="Schließen">✕</button>
+      </div>
+      <div id="dayOverviewList" class="day-modal-list"></div>
+    </div>
+  </div>
+
   <!-- MODAL: REZEPT-DETAILS & KOCH-MODUS -->
   <div class="modal-backdrop" id="recipeModalBackdrop" aria-hidden="true">
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalRecipeTitle">
       <div class="modal-header">
-        <h3 class="modal-title" id="modalRecipeTitle">Rezept</h3>
+        <div style="display:flex; flex-direction:column; gap:6px; flex:1; min-width:0;">
+          <div id="backToDaySlot"></div>
+          <h3 class="modal-title" id="modalRecipeTitle">Rezept</h3>
+        </div>
         <button class="icon-btn" id="closeModalBtn" type="button" aria-label="Schließen">✕</button>
       </div>
       <div id="modalRecipeContent"></div>
@@ -1362,6 +1421,8 @@
       filter: 'all',
       recipeLayout: 'stack',
       filterOpen: false,
+      dayOverviewDate: null,
+      returnToDayDate: null,
       modalRecipeId: null,
       modalServings: 4,
       modalEditingRecipe: false,
@@ -1521,6 +1582,9 @@
       state.plan = Array.isArray(data.plan) ? data.plan : [];
       renderPlan();
       renderRecipes();
+      if (state.dayOverviewDate) {
+        renderDayOverviewModal_(state.dayOverviewDate);
+      }
       if (state.modalRecipeId) {
         const stillExists = state.recipes.some(r => r.id === state.modalRecipeId);
         if (stillExists) {
@@ -1644,6 +1708,82 @@
       renderPlan();
     }
 
+    function openDayOverviewModal(dateStr) {
+      state.dayOverviewDate = dateStr;
+      renderDayOverviewModal_(dateStr);
+      const backdrop = document.getElementById('dayOverviewModalBackdrop');
+      backdrop.classList.add('open');
+      backdrop.setAttribute('aria-hidden', 'false');
+      pushBackTarget_(() => closeDayOverviewModal(true));
+    }
+
+    function closeDayOverviewModal(fromPopstate = false) {
+      const backdrop = document.getElementById('dayOverviewModalBackdrop');
+      backdrop.classList.remove('open');
+      backdrop.setAttribute('aria-hidden', 'true');
+      state.dayOverviewDate = null;
+      removeBackTarget_(() => closeDayOverviewModal(true));
+      if (!fromPopstate && historyLockActive && modalStack.length === 0 && window.history && window.history.back) {
+        try { window.history.back(); } catch (e) {}
+      }
+    }
+
+    function renderDayOverviewModal_(dateStr) {
+      const titleEl = document.getElementById('dayOverviewModalTitle');
+      const listEl = document.getElementById('dayOverviewList');
+      titleEl.textContent = `Tag: ${formatGermanDate_(dateStr)}`;
+
+      const entries = state.plan.filter(p => p.date === dateStr);
+      const recipeMap = {};
+      state.recipes.forEach(r => { recipeMap[r.id] = r; });
+
+      if (!entries.length) {
+        listEl.innerHTML = `<div class="empty-state">An diesem Tag sind noch keine Einträge vorhanden.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = entries.map(item => {
+        const rec = item.recipeId ? recipeMap[item.recipeId] : null;
+        const unitLabel = item.unitLabel || (rec ? rec.unitLabel : 'Port.');
+        const isRecipe = Boolean(item.recipeId && rec);
+        const subText = item.recipeId
+          ? `${escapeHtml_(formatAmountText_(item.servings, unitLabel))}${rec && rec.durationMin > 0 ? ` · ⏱ ${rec.durationMin} Min.` : ''}`
+          : 'Eigenes Gericht (nur Titel)';
+
+        const actionBtnHtml = isRecipe
+          ? `<button type="button" class="btn-primary btn-sm" onclick="jumpFromDayToRecipe('${escapeHtml_(dateStr)}', '${escapeHtml_(item.recipeId)}', ${Number(item.servings || rec.servings || 1)})">Rezept öffnen</button>`
+          : `<button type="button" class="btn-soft btn-sm" onclick="closeDayOverviewModal(); openEditPlanEntryModal('${escapeHtml_(item.planId)}')">Bearbeiten</button>`;
+
+        return `
+          <div class="day-modal-row">
+            <div class="day-modal-info">
+              <div class="day-modal-title">${escapeHtml_(item.title)}</div>
+              <div class="day-modal-sub">${subText}</div>
+            </div>
+            <div class="day-modal-actions">
+              ${actionBtnHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function jumpFromDayToRecipe(dateStr, recipeId, plannedServings) {
+      closeDayOverviewModal();
+      openRecipeModal(recipeId, {
+        servings: plannedServings,
+        returnToDayDate: dateStr
+      });
+    }
+
+    function returnToDayFromRecipe() {
+      const targetDate = state.returnToDayDate;
+      closeRecipeModal();
+      if (targetDate) {
+        openDayOverviewModal(targetDate);
+      }
+    }
+
     function renderPlan() {
       const container = document.getElementById('planDaysContainer');
       const today = getTodayIso_();
@@ -1666,6 +1806,10 @@
             const unitLabel = item.unitLabel || (rec ? rec.unitLabel : 'Port.');
             const isCustom = !item.recipeId;
             const step = unitLabel === 'Port.' ? 0.5 : 1;
+
+            const jumpBtnHtml = rec
+              ? `<button class="btn-soft btn-sm" type="button" title="Rezept öffnen" onclick="openRecipeModal('${escapeHtml_(rec.id)}', { servings: ${Number(item.servings || rec.servings || 1)}, returnToDayDate: '${escapeHtml_(dateStr)}' })">Rezept</button>`
+              : '';
 
             const controlsHtml = isCustom
               ? `
@@ -1693,6 +1837,7 @@
                   <button type="button" class="plan-name-btn" title="Eintrag bearbeiten" onclick="openEditPlanEntryModal('${escapeHtml_(item.planId)}')">
                     <span class="plan-name">${escapeHtml_(item.title)}</span>
                   </button>
+                  ${jumpBtnHtml}
                 </div>
                 <div class="plan-controls">
                   ${controlsHtml}
@@ -1704,14 +1849,16 @@
 
         html += `
           <div class="day-card ${isToday ? 'today' : ''} ${isCollapsed ? 'collapsed' : ''}" data-date="${dateStr}">
-            <div class="day-header" onclick="toggleDayCollapse_('${dateStr}')">
-              <div class="day-header-left">
+            <div class="day-header">
+              <div class="day-header-left" onclick="openDayOverviewModal('${dateStr}')" title="Tagesübersicht & Rezepte öffnen">
                 <span class="day-title">${formatGermanDate_(dateStr)}</span>
                 ${isToday ? '<span class="badge-today">Heute</span>' : ''}
               </div>
               <div class="day-header-right">
-                <span class="day-count">${entries.length} ${entries.length === 1 ? 'Eintrag' : 'Einträge'}</span>
-                <span class="day-chevron">▾</span>
+                <button type="button" class="btn-soft btn-sm" onclick="openDayOverviewModal('${dateStr}')">${entries.length} ${entries.length === 1 ? 'Eintrag' : 'Einträge'}</button>
+                <button type="button" class="icon-btn" title="Tag ein-/ausklappen" aria-label="Tag ein-/ausklappen" onclick="toggleDayCollapse_('${dateStr}')">
+                  <span class="day-chevron">▾</span>
+                </button>
               </div>
             </div>
             <div class="day-body-wrap">
@@ -2044,11 +2191,12 @@
       });
     }
 
-    function openRecipeModal(recipeId) {
+    function openRecipeModal(recipeId, options = {}) {
       const rec = state.recipes.find(r => r.id === recipeId);
       if (!rec) return;
       state.modalRecipeId = recipeId;
-      state.modalServings = Number(rec.servings || 1);
+      state.modalServings = Number(options.servings || rec.servings || 1);
+      state.returnToDayDate = options.returnToDayDate || null;
       state.modalEditingRecipe = false;
       state.modalEditingNotes = false;
       renderRecipeModal();
@@ -2063,6 +2211,7 @@
       backdrop.classList.remove('open');
       backdrop.setAttribute('aria-hidden', 'true');
       state.modalRecipeId = null;
+      state.returnToDayDate = null;
       state.modalEditingRecipe = false;
       state.modalEditingNotes = false;
       releaseWakeLock();
@@ -2200,6 +2349,13 @@
     function renderRecipeModal() {
       const rec = state.recipes.find(r => r.id === state.modalRecipeId);
       if (!rec) return;
+
+      const backSlot = document.getElementById('backToDaySlot');
+      if (state.returnToDayDate) {
+        backSlot.innerHTML = `<button type="button" class="btn-soft btn-sm" onclick="returnToDayFromRecipe()">← Zurück zum ${escapeHtml_(formatGermanDate_(state.returnToDayDate))}</button>`;
+      } else {
+        backSlot.innerHTML = '';
+      }
 
       document.getElementById('modalRecipeTitle').textContent = rec.title;
       const baseServings = Number(rec.servings || 1);
@@ -2653,6 +2809,11 @@
       document.getElementById('clearPhotosBtn').addEventListener('click', clearPendingPhotos_);
       document.getElementById('imageImportForm').addEventListener('submit', handleImageImport);
       document.getElementById('manualRecipeForm').addEventListener('submit', handleManualRecipe);
+
+      document.getElementById('closeDayOverviewBtn').addEventListener('click', () => closeDayOverviewModal());
+      document.getElementById('dayOverviewModalBackdrop').addEventListener('click', e => {
+        if (e.target.id === 'dayOverviewModalBackdrop') closeDayOverviewModal();
+      });
 
       document.getElementById('closeModalBtn').addEventListener('click', () => closeRecipeModal());
       document.getElementById('recipeModalBackdrop').addEventListener('click', e => {
